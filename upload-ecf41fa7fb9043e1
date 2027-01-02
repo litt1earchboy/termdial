@@ -1,0 +1,762 @@
+#!/usr/bin/env bash
+#
+# TermDial - type "apps", pick a number, run a terminal app.
+# https://github.com/litt1earchboy/termdial
+# MIT License
+
+VERSION="1.0.0"
+
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
+    echo "TermDial needs bash 4 or newer." >&2
+    exit 1
+fi
+
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/termdial"
+CUSTOM_FILE="$CONF_DIR/apps.conf"
+PINNED_FILE="$CONF_DIR/pinned"
+HIDDEN_FILE="$CONF_DIR/hidden"
+
+# ---------------------------------------------------------------------------
+# The apps TermDial knows about. Only the ones you have installed are shown.
+#
+#   [Section]
+#   name | what it does | command (leave out if it is the same as the name)
+#
+# Want one added? Put a line in the right section and send a pull request.
+# ---------------------------------------------------------------------------
+known_apps() {
+    cat <<'EOF'
+[System info]
+fastfetch|System info with your distro logo
+neofetch|System info with your distro logo
+hyfetch|Neofetch with pride flags
+pfetch|Tiny system info
+screenfetch|System info with a logo
+macchina|Fast system info
+nitch|Tiny system info
+cpufetch|CPU info with a logo
+inxi|Full hardware report|inxi -Fz
+sensors|Temperatures and fan speeds
+duf|Disk space, nicely drawn
+[Monitors]
+btop|Good looking system monitor
+htop|Classic process viewer
+bottom|Graphs for CPU, RAM and disks|btm
+glances|Everything on one screen
+nvtop|GPU monitor
+bpytop|System monitor, Python version
+bashtop|System monitor, bash version
+gotop|Graph based monitor
+zenith|Monitor with zoomable graphs
+atop|Detailed system monitor
+s-tui|CPU temperature and stress test
+systemctl-tui|Browse systemd services
+iotop|Which app is using the disk|sudo iotop
+powertop|What is draining the battery|sudo powertop
+top|Basic process viewer
+[Files]
+yazi|Fast file manager with previews
+ranger|File manager with vim keys
+lf|Light file manager
+nnn|Tiny file manager
+superfile|Modern file manager|spf
+superfile|Modern file manager|superfile
+mc|Two pane file manager
+vifm|File manager for vim users
+xplr|Hackable file explorer
+broot|Browse folders as a tree
+ncdu|Find what is eating your disk
+gdu|Fast disk usage viewer
+dua|Find and delete big files|dua interactive
+[Editors]
+nvim|Neovim
+vim|Vim
+helix|Modern modal editor|helix
+helix|Modern modal editor|hx
+micro|Easy editor, normal shortcuts
+nano|Simple editor
+emacs|Emacs inside the terminal|emacs -nw
+kakoune|Modal editor|kak
+joe|Small classic editor
+[Music and sound]
+cava|Music visualizer
+ncspot|Spotify player
+spotify_player|Spotify player
+cmus|Music player
+ncmpcpp|MPD music player
+rmpc|MPD music player with album art
+musikcube|Music player and library
+termusic|Music player
+mocp|Music player
+pulsemixer|Volume for each app
+ncpamixer|Volume for each app
+wiremix|PipeWire mixer
+alsamixer|Sound card volume
+[Network]
+nmtui|Connect to Wi-Fi
+impala|Wi-Fi manager for iwd
+bluetui|Bluetooth manager
+bluetuith|Bluetooth manager
+wavemon|Wi-Fi signal monitor
+bmon|Bandwidth graphs
+nload|Download and upload graphs
+nethogs|Which app is using the internet|sudo nethogs
+iftop|Live connections|sudo iftop
+bandwhich|Bandwidth by app|sudo bandwhich
+speedtest|Internet speed test
+speedtest-cli|Internet speed test
+termshark|Wireshark in the terminal
+[Internet and chat]
+weechat|IRC chat
+irssi|IRC chat
+iamb|Matrix chat with vim keys
+gomuks|Matrix chat
+discordo|Discord client
+profanity|XMPP chat
+newsboat|RSS news reader
+neomutt|Email
+mutt|Email
+aerc|Email
+w3m|Text web browser|w3m https://duckduckgo.com/lite
+lynx|Text web browser|lynx https://duckduckgo.com/lite
+links|Text web browser
+elinks|Text web browser
+browsh|Web browser with pictures
+bombadillo|Gopher and Gemini browser
+[Coding]
+lazygit|Git without the commands
+gitui|Fast git interface
+tig|Git history viewer
+lazydocker|Manage Docker containers
+k9s|Manage Kubernetes
+claude|Claude Code
+codex|Codex CLI
+gemini|Gemini CLI
+opencode|Open source coding agent
+aider|AI pair programmer
+python|Python prompt|python3
+node|Node.js prompt
+tmux|Split your terminal
+zellij|Split your terminal, easy mode
+screen|Keep terminals running
+[Useful]
+calcurse|Calendar and to-do list
+calcure|Calendar and to-do list
+taskwarrior-tui|To-do list
+dooit|To-do list
+visidata|Spreadsheets and CSV files|vd
+sc-im|Spreadsheet
+glow|Markdown reader
+qalc|Smart calculator
+bc|Basic calculator|bc -q
+pacseek|Search Arch and AUR packages
+fzf|Fuzzy file finder
+[Fun]
+cmatrix|Matrix rain
+unimatrix|Matrix rain
+tmatrix|Matrix rain
+asciiquarium|Fish tank
+cbonsai|Grows a bonsai tree|cbonsai -l
+pipes|Classic pipes screensaver|pipes.sh
+pipes-rs|Pipes screensaver
+sl|Steam train
+nyancat|Nyan cat
+tty-clock|Big clock|tty-clock -c
+peaclock|Clock and timer
+hollywood|Look like a movie hacker
+genact|Pretend to be busy
+lavat|Lava lamp
+aafire|Burning fire
+cacafire|Burning fire in color
+pokemon-colorscripts|Random Pokemon|pokemon-colorscripts -r
+fortune|Random quote
+cowsay|A talking cow|cowsay moo
+[Games]
+nethack|Classic dungeon crawler
+crawl|Dungeon Crawl Stone Soup
+angband|Dungeon crawler
+cataclysm|Zombie survival
+bastet|Evil Tetris
+vitetris|Tetris
+tetris|Tetris
+nsnake|Snake
+ninvaders|Space Invaders
+nudoku|Sudoku
+moon-buggy|Jump over moon craters
+greed|Eat the numbers
+chess-tui|Chess
+gnuchess|Chess
+typespeed|Typing game
+ttyper|Typing test
+smassh|Typing test
+EOF
+}
+
+SECTIONS=("My apps" "System info" "Monitors" "Files" "Editors" "Music and sound"
+          "Network" "Internet and chat" "Coding" "Useful" "Fun" "Games" "Other")
+RESERVED=" add remove rm pin unpin hide unhide list ls edit help version q quit exit "
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+setup_colors() {
+    if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+        C0=$'\e[0m' BOLD=$'\e[1m' DIM=$'\e[2m' NUM=$'\e[1;36m' HEAD=$'\e[1;35m' OK=$'\e[32m'
+    else
+        C0='' BOLD='' DIM='' NUM='' HEAD='' OK=''
+    fi
+}
+
+say()  { printf '%s\n' "$*"; }
+good() { printf '%s\n' "$OK$*$C0"; }
+die()  { printf 'apps: %s\n' "$*" >&2; exit 1; }
+
+trim() {
+    REPLY="${1#"${1%%[![:space:]]*}"}"
+    REPLY="${REPLY%"${REPLY##*[![:space:]]}"}"
+}
+
+# The program a command starts, skipping a leading sudo.
+program_of() {
+    local words
+    read -ra words <<<"$1"
+    REPLY="${words[0]:-}"
+    if [ "$REPLY" = sudo ]; then REPLY="${words[1]:-}"; fi
+}
+
+# ---------------------------------------------------------------------------
+# Building the list
+# ---------------------------------------------------------------------------
+NAMES=() DESCS=() RUNS=() CATS=()
+declare -A INDEX=() PROGRAMS=() IS_CUSTOM=()
+
+add_entry() {   # section, name, description, command
+    local key="${2,,}"
+    [ -n "$key" ] && [ -z "${INDEX[$key]+x}" ] || return 0
+    INDEX[$key]=${#NAMES[@]}
+    CATS+=("$1"); NAMES+=("$2"); DESCS+=("$3"); RUNS+=("$4")
+}
+
+load_custom() {
+    local line name desc run
+    [ -r "$CUSTOM_FILE" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        trim "$line"; line="$REPLY"
+        case "$line" in ''|'#'*) continue ;; esac
+        # The command comes last, so it may contain | itself.
+        IFS='|' read -r name desc run <<<"$line"
+        trim "$name"; name="$REPLY"
+        trim "$desc"; desc="$REPLY"
+        trim "$run";  run="$REPLY"
+        [ -n "$name" ] || continue
+        add_entry "My apps" "$name" "$desc" "${run:-$name}"
+        IS_CUSTOM[${name,,}]=1
+    done <"$CUSTOM_FILE"
+}
+
+load_known() {
+    local section='' name desc run
+    while IFS='|' read -r name desc run; do
+        case "$name" in
+            '') continue ;;
+            '['*) section="${name:1:-1}"; continue ;;
+        esac
+        run="${run:-$name}"
+        program_of "$run"
+        type -P "$REPLY" >/dev/null || continue
+        PROGRAMS[$REPLY]=1
+        add_entry "$section" "$name" "$desc" "$run"
+    done < <(known_apps)
+}
+
+# Other terminal apps that installed a menu entry with Terminal=true.
+load_desktop() {
+    local dirs=() dir earlier file id line key value name run desc skip prog
+    local data_dirs="${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    local -A done_dirs=()
+
+    local IFS=:
+    for dir in $data_dirs; do
+        dir="${dir%/}/applications"
+        [ -d "$dir" ] && [ -z "${done_dirs[$dir]+x}" ] || continue
+        done_dirs[$dir]=1
+        dirs+=("$dir")
+    done
+    IFS=$' \t\n'
+
+    for dir in "${dirs[@]}"; do
+        while IFS= read -r file; do
+            id="${file##*/}"
+            for earlier in "${dirs[@]}"; do
+                [ "$earlier" = "$dir" ] && break
+                [ -e "$earlier/$id" ] && continue 2
+            done
+
+            name='' run='' desc='' skip=''
+            local in_entry=''
+            while IFS= read -r line || [ -n "$line" ]; do
+                case "$line" in
+                    '[Desktop Entry]'*) in_entry=1; continue ;;
+                    '['*) [ -n "$in_entry" ] && break; continue ;;
+                esac
+                [ -n "$in_entry" ] || continue
+                key="${line%%=*}" value="${line#*=}"
+                trim "$key"; key="$REPLY"
+                trim "$value"; value="$REPLY"
+                case "$key" in
+                    Name) name="$value" ;;
+                    Comment) desc="$value" ;;
+                    Exec) run="$value" ;;
+                    TryExec) type -P "$value" >/dev/null || skip=1 ;;
+                    NoDisplay|Hidden) [ "$value" = true ] && skip=1 ;;
+                esac
+            done <"$file"
+            [ -z "$skip" ] && [ -n "$name" ] && [ -n "$run" ] || continue
+
+            # Drop %f, %U and friends, which only make sense in a desktop menu.
+            run="${run//%[fFuUdDnNickvm]/}"
+            run="${run//%%/%}"
+            trim "$run"; run="$REPLY"
+            program_of "$run"; prog="${REPLY//\"/}"
+            type -P "$prog" >/dev/null || continue
+            # Already listed above under its own name.
+            [ "$run" = "$prog" ] && [ -n "${PROGRAMS[${prog##*/}]+x}" ] && continue
+            name="${name,,}"
+            name="${name//[[:space:]]/-}"
+            add_entry "Other" "$name" "$desc" "$run"
+        done < <(grep -lsE '^Terminal[[:space:]]*=[[:space:]]*true' "$dir"/*.desktop)
+    done
+}
+
+read_names() {  # file -> LINES_READ
+    LINES_READ=()
+    local line
+    [ -r "$1" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        trim "$line"
+        case "$REPLY" in ''|'#'*) ;; *) LINES_READ+=("$REPLY") ;; esac
+    done <"$1"
+}
+
+ORDER=()        # ORDER[number - 1] = entry
+SHOWN_IN=()     # the heading each number sits under
+
+build() {
+    local name section i
+    local -A hidden=() placed=()
+
+    load_custom
+    load_known
+    load_desktop
+
+    read_names "$HIDDEN_FILE"
+    for name in "${LINES_READ[@]}"; do hidden[${name,,}]=1; done
+
+    if [ -e "$PINNED_FILE" ]; then read_names "$PINNED_FILE"; else LINES_READ=(fastfetch); fi
+    for name in "${LINES_READ[@]}"; do
+        i="${INDEX[${name,,}]:-}"
+        [ -n "$i" ] && [ -z "${hidden[${name,,}]+x}" ] && [ -z "${placed[$i]+x}" ] || continue
+        ORDER+=("$i"); SHOWN_IN+=("Pinned"); placed[$i]=1
+    done
+
+    for section in "${SECTIONS[@]}"; do
+        for i in "${!NAMES[@]}"; do
+            [ "${CATS[i]}" = "$section" ] || continue
+            [ -z "${placed[$i]+x}" ] || continue
+            [ -z "${hidden[${NAMES[i],,}]+x}" ] || continue
+            ORDER+=("$i"); SHOWN_IN+=("$section"); placed[$i]=1
+        done
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+WIDTH=80 HEIGHT=0 COLS=1 NAME_W=4 NUM_W=1
+
+measure() {
+    local size i
+    if size=$(stty size 2>/dev/null </dev/tty) && [ "${size##* }" -gt 0 ] 2>/dev/null; then
+        HEIGHT="${size%% *}" WIDTH="${size##* }"
+    fi
+    COLS=$((WIDTH / 52))
+    [ "$COLS" -lt 1 ] && COLS=1
+    [ "$COLS" -gt 3 ] && COLS=3
+    for i in "${ORDER[@]}"; do
+        [ "${#NAMES[i]}" -gt "$NAME_W" ] && NAME_W="${#NAMES[i]}"
+    done
+    [ "$NAME_W" -gt 18 ] && NAME_W=18
+    NUM_W="${#ORDER[@]}"; NUM_W="${#NUM_W}"
+}
+
+# Text cut or padded to an exact width.
+fit() {
+    local text="$1" width="$2"
+    if [ "${#text}" -gt "$width" ]; then
+        if [ "$width" -gt 3 ]; then text="${text:0:width-2}.."; else text="${text:0:width}"; fi
+    fi
+    printf -v REPLY '%*s' $((width - ${#text})) ''
+    REPLY="$text$REPLY"
+}
+
+draw_block() {  # heading, numbers...
+    local heading="$1"; shift
+    local nums=("$@") count=$# rows cell desc_w r c k i line n
+    cell=$((WIDTH / COLS)); [ "$cell" -gt 64 ] && cell=64
+    desc_w=$((cell - NUM_W - NAME_W - 7)); [ "$desc_w" -gt 38 ] && desc_w=38
+    rows=$(((count + COLS - 1) / COLS))
+
+    printf '\n  %s\n' "$HEAD$heading$C0"
+    for ((r = 0; r < rows; r++)); do
+        line=''
+        for ((c = 0; c < COLS; c++)); do
+            k=$((c * rows + r))
+            [ "$k" -lt "$count" ] || continue
+            n="${nums[k]}"; i="${ORDER[n - 1]}"
+            printf -v REPLY '%*d' "$NUM_W" "$n"
+            line+="  $NUM$REPLY$C0  "
+            fit "${NAMES[i]}" "$NAME_W"; line+="$BOLD$REPLY$C0"
+            if [ "$desc_w" -ge 10 ]; then
+                fit "${DESCS[i]}" "$desc_w"; line+="  $DIM$REPLY$C0"
+            fi
+        done
+        printf '%s\n' "$line"
+    done
+}
+
+# Names only, heading on the left. For when the full list is too tall.
+draw_compact() {    # heading, numbers...
+    local heading="$1" per_row at=0 line n; shift
+    per_row=$(((WIDTH - 21) / (NUM_W + NAME_W + 3)))
+    fit "$heading" 17; line="  $HEAD$REPLY$C0"
+    for n in "$@"; do
+        if [ "$at" -eq "$per_row" ]; then
+            printf '%s\n' "$line"
+            fit '' 19; line="$REPLY" at=0
+        fi
+        printf -v REPLY '%*d' "$NUM_W" "$n"
+        line+="  $NUM$REPLY$C0 "
+        fit "${NAMES[ORDER[n - 1]]}" "$NAME_W"; line+="$BOLD$REPLY$C0"
+        at=$((at + 1))
+    done
+    printf '%s\n' "$line"
+}
+
+draw_all() {    # auto = switch to the compact look when the list is too tall
+    local n heading='' draw=draw_block lines=5
+    local -A count=()
+    local group=()
+    if [ "${1:-}" = auto ] && [ "$WIDTH" -ge 60 ] && [ "$HEIGHT" -gt 0 ]; then
+        for heading in "${SHOWN_IN[@]}"; do count[$heading]=$((${count[$heading]:-0} + 1)); done
+        for n in "${count[@]}"; do lines=$((lines + 2 + (n + COLS - 1) / COLS)); done
+        [ "$lines" -gt "$HEIGHT" ] && draw=draw_compact
+        heading=''
+    fi
+
+    printf '\n  %s  %s\n' "${BOLD}TermDial$C0" "$DIM${#ORDER[@]} apps$C0"
+    [ "$draw" = draw_compact ] && printf '\n'
+    for n in "${!ORDER[@]}"; do
+        if [ "${SHOWN_IN[n]}" != "$heading" ]; then
+            [ "${#group[@]}" -gt 0 ] && "$draw" "$heading" "${group[@]}"
+            heading="${SHOWN_IN[n]}" group=()
+        fi
+        group+=($((n + 1)))
+    done
+    [ "${#group[@]}" -gt 0 ] && "$draw" "$heading" "${group[@]}"
+    printf '\n'
+}
+
+MATCHES=()
+find_matches() {
+    local want="${1,,}" n i
+    MATCHES=()
+    for n in "${!ORDER[@]}"; do
+        i="${ORDER[n]}"
+        [[ "${NAMES[i],,} ${DESCS[i],,}" == *"$want"* ]] && MATCHES+=($((n + 1)))
+    done
+}
+
+# ---------------------------------------------------------------------------
+# Running
+# ---------------------------------------------------------------------------
+find_app() {    # number or name -> REPLY = entry
+    local want="$1"
+    REPLY=''
+    if [[ "$want" =~ ^[0-9]{1,4}$ ]]; then
+        want=$((10#$want))
+        [ "$want" -ge 1 ] && [ "$want" -le "${#ORDER[@]}" ] || return 1
+        REPLY="${ORDER[want - 1]}"
+        return 0
+    fi
+    REPLY="${INDEX[${want,,}]:-}"
+    [ -n "$REPLY" ]
+}
+
+run_entry() {   # entry, extra arguments...
+    local run="${RUNS[$1]}" name="${NAMES[$1]}"
+    shift
+    if [[ "$run" == "sudo "* ]]; then
+        if [ "$(id -u)" = 0 ]; then
+            run="${run#sudo }"
+        elif ! type -P sudo >/dev/null && type -P doas >/dev/null; then
+            run="doas ${run#sudo }"
+        fi
+    fi
+    if [ $# -gt 0 ]; then run+=' "$@"'; fi
+    exec bash -c "$run" "$name" "$@"
+}
+
+no_such() {
+    if [[ "$1" =~ ^[0-9]+$ ]]; then
+        REPLY="There is no number $1. Pick 1 to ${#ORDER[@]}."
+    else
+        REPLY="No app called \"$1\" here. Type apps to see the list."
+    fi
+}
+
+menu() {
+    local choice prompt
+    if [ "${#ORDER[@]}" -eq 0 ]; then
+        say "No terminal apps found yet. Install one (like fastfetch) or use: apps add"
+        return 0
+    fi
+    measure
+    draw_all auto
+    # Not a real terminal (a pipe, a script): the list is all we can do.
+    [ -t 0 ] && [ -t 1 ] || return 0
+
+    trap 'printf "\n"; exit 130' INT
+    prompt="  Number to run, word to search, Enter to quit: "
+    [ -n "$NUM" ] && prompt=$'  \001'"$NUM"$'\002>\001'"$C0"$'\002 Number to run, word to search, Enter to quit: '
+    while IFS= read -r -e -p "$prompt" choice; do
+        trim "$choice"; choice="$REPLY"
+        case "${choice,,}" in
+            ''|q|quit|exit) return 0 ;;
+            '?'|help) usage; continue ;;
+        esac
+        if find_app "$choice"; then
+            trap - INT
+            run_entry "$REPLY"
+        elif [[ "$choice" =~ ^[0-9]+$ ]]; then
+            no_such "$choice"; say "  $REPLY"
+        else
+            find_matches "$choice"
+            if [ "${#MATCHES[@]}" -gt 0 ]; then
+                draw_block "Matching \"$choice\"" "${MATCHES[@]}"
+                printf '\n'
+            else
+                say "  Nothing matches \"$choice\"."
+            fi
+        fi
+    done
+    printf '\n'
+}
+
+# ---------------------------------------------------------------------------
+# Changing the list
+# ---------------------------------------------------------------------------
+save_lines() {  # file, lines...
+    local file="$1"; shift
+    mkdir -p "$CONF_DIR" || die "could not create $CONF_DIR"
+    if [ $# -gt 0 ]; then printf '%s\n' "$@"; fi >"$file" || die "could not write $file"
+}
+
+make_custom_file() {
+    [ -e "$CUSTOM_FILE" ] && return 0
+    save_lines "$CUSTOM_FILE" \
+        "# Your own apps for TermDial, one per line:" \
+        "#" \
+        "#   name | what it does | command" \
+        "#" \
+        "# Example (remove the # to use it):" \
+        "#   mygame | My first game | python3 ~/games/mygame.py"
+}
+
+# Turn files in this folder into full paths, so the app runs from anywhere.
+full_command() {
+    local cmd="$1" file words w i out=()
+    file="$cmd"
+    [[ "$file" == "~/"* ]] && file="$HOME/${file:2}"
+
+    if [ -f "$file" ] && { [[ "$file" == */* ]] || ! type -P "$file" >/dev/null; }; then
+        file="$(realpath -- "$file")"
+        printf -v REPLY '%q' "$file"
+        [ -x "$file" ] && return 0
+        case "$file" in
+            *.py) REPLY="python3 $REPLY" ;;
+            *.sh) REPLY="bash $REPLY" ;;
+            *) die "$file can't be run yet. Fix that with: chmod +x $REPLY" ;;
+        esac
+        return 0
+    fi
+
+    REPLY="$cmd"
+    [[ "$cmd" =~ ^[A-Za-z0-9_./\ ~=:,+@%-]+$ ]] || return 0
+    read -ra words <<<"$cmd"
+    for i in "${!words[@]}"; do
+        w="${words[i]}"
+        if [ -f "$w" ] && [[ "$w" != /* ]] && { [ "$i" -gt 0 ] || [[ "$w" == */* ]]; }; then
+            printf -v w '%q' "$(realpath -- "$w")"
+        fi
+        out+=("$w")
+    done
+    REPLY="${out[*]}"
+}
+
+cmd_add() {
+    local name="${1:-}" run="${2:-}" desc="${3:-}" keep=() line old
+    if [ $# -eq 0 ]; then
+        [ -t 0 ] || die "use: apps add NAME COMMAND [DESCRIPTION]"
+        read -r -e -p "Name (one word, like mygame): " name || exit 1
+        read -r -e -p "Command that starts it: " run || exit 1
+        read -r -e -p "What is it? (optional): " desc || exit 1
+    elif [ $# -eq 1 ] && [[ "$name" == */* || -f "$name" ]]; then
+        # apps add ./mygame.py
+        run="$name"
+        name="${name##*/}"; name="${name%.*}"; name="${name// /-}"
+    fi
+    trim "$name"; name="$REPLY"
+    trim "$run"; run="$REPLY"
+    trim "${desc//|//}"; desc="$REPLY"
+
+    [[ "$name" =~ ^[A-Za-z0-9._+-]+$ ]] || die "the name has to be one word: letters, numbers, . _ + or -"
+    [[ "$name" =~ ^[0-9]+$ ]] && die "the name can't be only a number, those are for picking apps"
+    [[ "$name" == -* || "$RESERVED" == *" ${name,,} "* ]] && die "\"$name\" is an apps command, pick another name"
+    full_command "${run:-$name}"; run="$REPLY"
+    [[ "$run" == *$'\n'* ]] && die "the command has to be on one line"
+
+    make_custom_file
+    while IFS= read -r line || [ -n "$line" ]; do
+        trim "${line%%|*}"; old="$REPLY"
+        [ "${old,,}" = "${name,,}" ] && continue
+        keep+=("$line")
+    done <"$CUSTOM_FILE"
+    save_lines "$CUSTOM_FILE" "${keep[@]}" "$name | $desc | $run"
+
+    good "Added $name. It runs: $run"
+    program_of "$run"
+    if [[ "$REPLY" =~ ^[A-Za-z0-9_./+-]+$ ]] && ! type "$REPLY" >/dev/null 2>&1; then
+        say "Heads up: I can't find \"$REPLY\" on this PC yet, so it won't start until you install it."
+    fi
+}
+
+cmd_remove() {
+    local keep=() line old entry name
+    [ $# -eq 1 ] || die "use: apps remove NAME"
+    build
+    find_app "$1" || { no_such "$1"; die "$REPLY"; }
+    entry="$REPLY"; name="${NAMES[entry]}"
+    [ -n "${IS_CUSTOM[${name,,}]+x}" ] ||
+        die "$name is installed on your PC, you didn't add it here. To take it off the list: apps hide $name"
+    while IFS= read -r line || [ -n "$line" ]; do
+        trim "${line%%|*}"; old="$REPLY"
+        [ "${old,,}" = "${name,,}" ] && continue
+        keep+=("$line")
+    done <"$CUSTOM_FILE"
+    save_lines "$CUSTOM_FILE" "${keep[@]}"
+    good "Removed $name from the list. The app itself is still on your PC."
+}
+
+# Put a name in, or take it out of, the pinned or hidden file.
+edit_names() {  # in|out, file, name
+    local keep=() name
+    if [ "$2" = "$PINNED_FILE" ] && [ ! -e "$2" ]; then LINES_READ=(fastfetch); else read_names "$2"; fi
+    for name in "${LINES_READ[@]}"; do
+        [ "${name,,}" = "${3,,}" ] || keep+=("$name")
+    done
+    [ "$1" = in ] && keep+=("$3")
+    save_lines "$2" "${keep[@]}"
+}
+
+cmd_mark() {    # pin|unpin|hide|unhide, names or numbers...
+    local what="$1" want names=(); shift
+    if [ $# -eq 0 ]; then
+        [ "$what" = hide ] || [ "$what" = unhide ] || die "use: apps $what NAME"
+        read_names "$HIDDEN_FILE"
+        if [ "${#LINES_READ[@]}" -eq 0 ]; then say "Nothing is hidden."; else say "Hidden: ${LINES_READ[*]}"; fi
+        return 0
+    fi
+    build
+    # Look them all up first: the numbers move once the list changes.
+    for want in "$@"; do
+        if find_app "$want"; then
+            names+=("${NAMES[REPLY]}")
+        elif [[ "$what" == un* ]] && ! [[ "$want" =~ ^[0-9]+$ ]]; then
+            names+=("$want")
+        else
+            no_such "$want"; die "$REPLY"
+        fi
+    done
+    for want in "${names[@]}"; do
+        case "$what" in
+            pin)    edit_names out "$HIDDEN_FILE" "$want"; edit_names in "$PINNED_FILE" "$want"
+                    good "Pinned $want to the top." ;;
+            unpin)  edit_names out "$PINNED_FILE" "$want"; good "Unpinned $want." ;;
+            hide)   edit_names in "$HIDDEN_FILE" "$want"; good "Hid $want. Bring it back with: apps unhide $want" ;;
+            unhide) edit_names out "$HIDDEN_FILE" "$want"; good "$want is back on the list." ;;
+        esac
+    done
+}
+
+cmd_edit() {
+    local editor="${VISUAL:-${EDITOR:-}}" try
+    make_custom_file
+    if [ -z "$editor" ]; then
+        for try in nano micro nvim vim vi; do
+            type -P "$try" >/dev/null && { editor="$try"; break; }
+        done
+    fi
+    [ -n "$editor" ] || die "no editor found, open this file yourself: $CUSTOM_FILE"
+    exec bash -c "$editor \"\$1\"" edit "$CUSTOM_FILE"
+}
+
+usage() {
+    cat <<EOF
+
+  ${BOLD}TermDial $VERSION$C0 - all your terminal apps behind one command
+
+  ${HEAD}Run things$C0
+    apps                 show the list and pick one
+    apps 1               run number 1 right away
+    apps btop            run an app by name
+    apps nvim notes.txt  anything after the name goes to the app
+
+  ${HEAD}Change the list$C0
+    apps add             add your own app (asks you 3 questions)
+    apps add ./game.py   add a script or program from this folder
+    apps remove mygame   take out an app you added
+    apps pin btop        keep an app at the top, so its number stays put
+    apps unpin btop      let it go back to its section
+    apps hide top        take an app off the list
+    apps unhide top      bring it back
+    apps edit            open your own apps in a text editor
+
+  ${HEAD}Other$C0
+    apps list            only print the list
+    apps help            this text
+    apps version         the version number
+
+  Your settings are in $CONF_DIR
+
+EOF
+}
+
+# ---------------------------------------------------------------------------
+setup_colors
+case "${1:-}" in
+    '')                 build; menu ;;
+    add)                shift; cmd_add "$@" ;;
+    remove|rm)          shift; cmd_remove "$@" ;;
+    pin|unpin|hide|unhide) cmd_mark "$@" ;;
+    edit)               cmd_edit ;;
+    list|ls)            build; measure; draw_all ;;
+    help|-h|--help)     usage ;;
+    version|-v|--version) say "TermDial $VERSION" ;;
+    -*)                 die "I don't know \"$1\". Try: apps help" ;;
+    *)
+        build
+        find_app "$1" || { no_such "$1"; die "$REPLY"; }
+        entry="$REPLY"; shift
+        run_entry "$entry" "$@"
+        ;;
+esac
